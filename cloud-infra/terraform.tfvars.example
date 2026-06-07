@@ -1,0 +1,22 @@
+project_id = "your-gcp-project-id"
+region     = "europe-west4"
+zone       = "europe-west4-b"
+
+instance_name     = "codex-gpt-oss-120"
+machine_type      = "a2-highgpu-1g"
+gpu_type          = "nvidia-tesla-a100"
+gpu_count         = 1
+boot_image_project = "deeplearning-platform-release"
+boot_image_family  = "common-cu129-ubuntu-2404-nvidia-580"
+boot_disk_size_gb  = 300
+
+# For a safer setup, replace this with your public IP as x.x.x.x/32.
+ssh_source_ranges = ["0.0.0.0/0"]
+
+# Non-secret shell environment variables for all users.
+# These are written to /etc/profile.d/codex-env.sh and loaded from /etc/bash.bashrc.
+system_env_vars = {
+  MODEL_HOME = "/models"
+  HF_HOME    = "/models/huggingface"
+  TORCH_HOME = "/models/torch"
+}
