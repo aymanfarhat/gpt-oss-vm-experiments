@@ -1,14 +1,15 @@
 project_id = "your-gcp-project-id"
-region     = "europe-west4"
-zone       = "europe-west4-b"
+region     = "us-central1"
+zone       = "us-central1-a"
 
-instance_name     = "codex-gpt-oss-120"
-machine_type      = "a2-highgpu-1g"
-gpu_type          = "nvidia-tesla-a100"
-gpu_count         = 1
+instance_name = "codex-gpt-oss-120"
+machine_type  = "a2-ultragpu-1g"
+gpu_type      = "nvidia-a100-80gb"
+gpu_count     = 1
+
 boot_image_project = "deeplearning-platform-release"
 boot_image_family  = "common-cu129-ubuntu-2404-nvidia-580"
-boot_disk_size_gb  = 300
+boot_disk_size_gb  = 500
 
 # For a safer setup, replace this with your public IP as x.x.x.x/32.
 ssh_source_ranges = ["0.0.0.0/0"]
@@ -20,3 +21,23 @@ system_env_vars = {
   HF_HOME    = "/models/huggingface"
   TORCH_HOME = "/models/torch"
 }
+
+# This is convenient but not secure. Prefer Secret Manager for production use.
+huggingface_token = ""
+
+vllm_model                  = "openai/gpt-oss-120b"
+vllm_image                  = "vllm/vllm-openai:latest"
+vllm_port                   = 8000
+vllm_tensor_parallel_size   = 1
+vllm_gpu_memory_utilization = 0.95
+vllm_max_model_len          = 32768
+vllm_max_num_batched_tokens = 4096
+
+service_account_scopes = [
+  "https://www.googleapis.com/auth/devstorage.read_only",
+  "https://www.googleapis.com/auth/logging.write",
+  "https://www.googleapis.com/auth/monitoring.write",
+  "https://www.googleapis.com/auth/service.management.readonly",
+  "https://www.googleapis.com/auth/servicecontrol",
+  "https://www.googleapis.com/auth/trace.append",
+]

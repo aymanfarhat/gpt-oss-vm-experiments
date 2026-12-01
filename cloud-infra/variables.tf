@@ -70,3 +70,52 @@ variable "system_env_vars" {
     error_message = "system_env_vars keys must be valid shell variable names such as OLLAMA_HOST or HF_HOME."
   }
 }
+
+variable "huggingface_token" {
+  description = "Hugging Face token used by vLLM to download gated/private models. Prefer Secret Manager for production use."
+  type        = string
+  default     = ""
+  sensitive   = true
+}
+
+variable "vllm_model" {
+  description = "Hugging Face model ID served by vLLM."
+  type        = string
+  default     = "openai/gpt-oss-120b"
+}
+
+variable "vllm_image" {
+  description = "Docker image used for vLLM's OpenAI-compatible server."
+  type        = string
+  default     = "vllm/vllm-openai:latest"
+}
+
+variable "vllm_port" {
+  description = "Host-local port where the vLLM OpenAI-compatible API is exposed."
+  type        = number
+  default     = 8000
+}
+
+variable "vllm_tensor_parallel_size" {
+  description = "Tensor parallel size passed to vLLM."
+  type        = number
+  default     = 1
+}
+
+variable "vllm_gpu_memory_utilization" {
+  description = "Fraction of GPU memory vLLM may use for model weights and KV cache."
+  type        = number
+  default     = 0.95
+}
+
+variable "vllm_max_model_len" {
+  description = "Maximum model context length passed to vLLM."
+  type        = number
+  default     = 32768
+}
+
+variable "vllm_max_num_batched_tokens" {
+  description = "Maximum number of batched tokens passed to vLLM."
+  type        = number
+  default     = 4096
+}

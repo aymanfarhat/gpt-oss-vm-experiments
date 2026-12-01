@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euxo pipefail
 
-exec > >(tee -a /var/log/hello-world-startup.log) 2>&1
+exec > >(tee -a /var/log/codex-startup.log) 2>&1
 
 export DEBIAN_FRONTEND=noninteractive
 export HOME=/root
@@ -19,7 +19,7 @@ fi
 . /etc/profile.d/codex-env.sh
 
 apt-get update
-apt-get install -y ca-certificates curl gawk python3 python3-venv tmux git bubblewrap nginx
+apt-get install -y ca-certificates curl gawk gnupg python3 python3-venv tmux git bubblewrap
 
 # The boot image already includes NVIDIA/CUDA tooling. Log what is available.
 command -v nvidia-smi || true
@@ -37,11 +37,71 @@ chmod -R a+rX "$NVITOP_VENV"
 ln -sf "$NVITOP_VENV/bin/nvitop" /usr/local/bin/nvitop
 nvitop --version
 
-if ! command -v ollama >/dev/null 2>&1; then
-  curl -fsSL https://ollama.com/install.sh | sh
+install -m 0755 -d /etc/apt/keyrings
+curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+chmod a+r /etc/apt/keyrings/docker.asc
+. /etc/os-release
+printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu %s stable\n' "$(dpkg --print-architecture)" "$VERSION_CODENAME" >/etc/apt/sources.list.d/docker.list
+
+apt-get update
+apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+systemctl enable --now docker
+
+curl -fsSL https://nvidia.github.io/libnvidia-container/gpgkey | gpg --batch --yes --dearmor -o /usr/share/keyrings/nvidia-container-toolkit-keyring.gpg
+curl -fsSL https://nvidia.github.io/libnvidia-container/stable/deb/nvidia-container-toolkit.list |
+  sed 's#deb https://#deb [signed-by=/usr/share/keyrings/nvidia-container-toolkit-keyring.gpg] https://#g' >/etc/apt/sources.list.d/nvidia-container-toolkit.list
+
+apt-get update
+apt-cache policy nvidia-container-toolkit nvidia-container-toolkit-base libnvidia-container-tools libnvidia-container1 || true
+apt-mark unhold nvidia-container-toolkit nvidia-container-toolkit-base libnvidia-container-tools libnvidia-container1 || true
+NVIDIA_CONTAINER_TOOLKIT_VERSION="$(apt-cache policy nvidia-container-toolkit | awk '/Candidate:/ {print $2}')"
+if [ -z "$NVIDIA_CONTAINER_TOOLKIT_VERSION" ] || [ "$NVIDIA_CONTAINER_TOOLKIT_VERSION" = "(none)" ]; then
+  echo "No nvidia-container-toolkit candidate package found."
+  exit 1
 fi
-systemctl enable --now ollama || true
-ollama --version
+apt-get install -y --allow-change-held-packages --allow-downgrades \
+  "nvidia-container-toolkit=$NVIDIA_CONTAINER_TOOLKIT_VERSION" \
+  "nvidia-container-toolkit-base=$NVIDIA_CONTAINER_TOOLKIT_VERSION" \
+  "libnvidia-container-tools=$NVIDIA_CONTAINER_TOOLKIT_VERSION" \
+  "libnvidia-container1=$NVIDIA_CONTAINER_TOOLKIT_VERSION"
+nvidia-ctk runtime configure --runtime=docker
+systemctl restart docker
+docker run --rm --gpus all ubuntu nvidia-smi
+
+install -d -m 0755 /opt/vllm /models/huggingface
+cat >/opt/vllm/.env <<'VLLM_ENV'
+__VLLM_ENV_FILE__
+VLLM_ENV
+chmod 0600 /opt/vllm/.env
+
+cat >/opt/vllm/compose.yaml <<'VLLM_COMPOSE'
+__VLLM_COMPOSE_YAML__
+VLLM_COMPOSE
+chmod 0644 /opt/vllm/compose.yaml
+
+cat >/etc/systemd/system/vllm.service <<'SYSTEMD'
+[Unit]
+Description=vLLM OpenAI-compatible inference server
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/vllm
+ExecStart=/usr/bin/docker compose --env-file /opt/vllm/.env -f /opt/vllm/compose.yaml up
+ExecStop=/usr/bin/docker compose --env-file /opt/vllm/.env -f /opt/vllm/compose.yaml down
+Restart=always
+RestartSec=10
+TimeoutStartSec=0
+
+[Install]
+WantedBy=multi-user.target
+SYSTEMD
+
+docker compose --env-file /opt/vllm/.env -f /opt/vllm/compose.yaml config >/dev/null
+systemctl daemon-reload
+systemctl enable --now vllm
 
 # Download and install nvm.
 if [ ! -s "$NVM_DIR/nvm.sh" ]; then
@@ -74,15 +134,27 @@ chmod -R a+rX /opt/codex
 command -v codex
 codex --version
 
-cat >/var/www/html/index.html <<HTML
-<!doctype html>
-<html>
-  <head><title>Hello from GCP</title></head>
-  <body>
-    <h1>Hello world from Terraform on GCP</h1>
-    <p>tmux, git, bubblewrap, nvitop $(nvitop --version 2>&1), Ollama $(ollama --version 2>&1), preinstalled NVIDIA/CUDA tooling, Node $(node -v), and Codex $(codex --version 2>&1) are available.</p>
-  </body>
-</html>
-HTML
+docker --version
+docker compose version
+VLLM_PORT="$(awk -F= '$1 == "VLLM_PORT" {print $2}' /opt/vllm/.env)"
+for attempt in $(seq 1 240); do
+  if curl -fsS "http://127.0.0.1:${VLLM_PORT}/v1/models" >/tmp/vllm-models.json; then
+    cat /tmp/vllm-models.json
+    break
+  fi
 
-systemctl enable --now nginx
+  if [ $((attempt % 10)) -eq 0 ]; then
+    systemctl is-active vllm || true
+    docker ps -a --filter name=vllm || true
+    docker compose --env-file /opt/vllm/.env -f /opt/vllm/compose.yaml logs --tail=40 vllm || true
+  fi
+
+  if [ "$attempt" -eq 240 ]; then
+    systemctl status --no-pager vllm || true
+    docker compose --env-file /opt/vllm/.env -f /opt/vllm/compose.yaml logs --tail=100 vllm || true
+    exit 1
+  fi
+
+  sleep 30
+done
+systemctl --no-pager status vllm || true
